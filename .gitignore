@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+*.log
+mini_agent.json
+agent-test-repo/

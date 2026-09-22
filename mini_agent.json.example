@@ -1,0 +1,9 @@
+{
+  "base_url": "https://api.openai.com/v1",
+  "api_key": "",
+  "model": "gpt-4o-mini",
+  "max_steps": 20,
+  "mcp_servers": {
+    "test": {"command": "python3", "args": ["examples/mcp-server-test.py"]}
+  }
+}
