@@ -530,7 +530,7 @@ if __name__ == "__main__":
         print("минималистичный агент: чат, /quit — выход, Tab — автодополнение")
         while True:
             try:
-                task = input("задача> ")
+                task = input("> ")
             except (EOFError, KeyboardInterrupt):
                 print()
                 break
