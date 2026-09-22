@@ -38,6 +38,44 @@ import threading
 import time
 import urllib.request
 
+
+# ---------- редактирование строки в чате: стрелки, Ctrl, история (readline) ----------
+try:
+    import readline
+except ImportError:
+    readline = None
+
+if readline:
+    _HIST_FILE = os.path.expanduser(
+        os.environ.get("AGENT_HISTORY") or "~/.mini_agent_history")
+    try:
+        readline.read_history_file(_HIST_FILE)
+    except Exception:
+        pass
+
+
+def _save_history() -> None:
+    if readline:
+        try:
+            readline.write_history_file(_HIST_FILE)
+        except Exception:
+            pass
+
+
+def _completer(text, state):
+    """Tab-дополнение: /команды и имена скилов."""
+    if state == 0:
+        _completer.matches = [c for c in ("/quit", "/exit", *SKILLS)
+                              if c.startswith(text)]
+    try:
+        return _completer.matches[state]
+    except IndexError:
+        return None
+
+
+if readline:
+    atexit.register(_save_history)
+
 _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -486,7 +524,10 @@ if __name__ == "__main__":
         run(" ".join(args), [SYSTEM])
     else:
         history = [SYSTEM]
-        print("минималистичный агент: чат, /quit — выход")
+        if readline and sys.stdin.isatty():
+            readline.set_completer(_completer)
+            readline.parse_and_bind("tab: complete")
+        print("минималистичный агент: чат, /quit — выход, Tab — автодополнение")
         while True:
             try:
                 task = input("задача> ")
