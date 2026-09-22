@@ -29,8 +29,10 @@ MCP (без зависимостей, JSON-RPC 2.0). Ключ конфига mcp
   python mini_agent.py "задача" --no-thinking
 """
 import atexit
+import fnmatch
 import json
 import os
+import re
 import select
 import subprocess
 import sys
@@ -146,7 +148,10 @@ SKILLS = build_skills()
 
 SYSTEM = {"role": "system", "content":
          "Ты — минималистичный агент. Выполняй задачу через инструменты. "
-         "Отвечай на языке пользователя, в конце — краткий ответ."}
+         "Отвечай на языке пользователя, в конце — краткий ответ. "
+         "Малые изменения/рефакторинг — edit_file; новый файл или полная "
+         "перезапись — write_file; поиск кода/строк — search. "
+         "bash — для всего остального (команды, ls/mv, git и т.п.)."}
 
 if SKILLS:
     SYSTEM["content"] += (
@@ -166,13 +171,28 @@ def bash(command: str) -> str:
         return f"ERROR: {e}"
 
 
-def read_file(path: str) -> str:
-    """Прочитать текстовый файл и вернуть его содержимое."""
+_READ_LINES = 2000  # лимит строк за один read_file (без явного limit)
+
+
+def read_file(path: str, offset: int = 1, limit: int = 0) -> str:
+    """Прочитать файл с offset-й строки (нумерация с 1). Длинные файлы
+    возвращает частями по _READ_LINES строк; при усечении в ответе
+    будет пометка, с какого offset продолжить."""
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
-            return f.read()
+            lines = f.readlines()
     except Exception as e:
         return f"ERROR: {e}"
+    if "\0" in "".join(lines[:100]):
+        return "ERROR: бинарный файл — read_file читает только текст"
+    start = max(1, int(offset or 1)) - 1
+    end = min(len(lines), start + (int(limit) if limit else _READ_LINES))
+    text = "".join(lines[start:end])
+    note = ""
+    if end < len(lines):
+        note = (f"\n[усечено: в файле {len(lines)} строк, осталось {len(lines) - end} "
+                f"— продолжай с offset={end + 1}]")
+    return text + note
 
 
 def write_file(path: str, content: str) -> str:
@@ -183,6 +203,92 @@ def write_file(path: str, content: str) -> str:
         return f"записал {len(content)} символов в {path}"
     except Exception as e:
         return f"ERROR: {e}"
+
+
+def edit_file(path: str, old_text: str = "", new_text: str = "",
+              replace_all: bool = False, edits: list = None) -> str:
+    """Точечно отредактировать файл: заменить точный текст old_text на new_text.
+    old_text должна встречаться ровно 1 раз (иначе — ошибка; добавь контекст
+    или replace_all=True). Несколько правок за один вызов — список
+    edits=[{"old_text": ..., "new_text": ...}] (применяются по порядку,
+    файл записывается только если все правки нашлись)."""
+    if not edits and not old_text:
+        return "ERROR: укажи old_text/new_text или edits=[...]"
+    if edits:
+        items = [{"old_text": e.get("old_text", ""),
+                  "new_text": e.get("new_text", ""),
+                  "replace_all": bool(e.get("replace_all"))} for e in edits]
+    else:
+        items = [{"old_text": old_text, "new_text": new_text,
+                  "replace_all": bool(replace_all)}]
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            content = f.read()
+    except Exception as e:
+        return f"ERROR: {e}"
+    total = 0
+    for i, it in enumerate(items, 1):
+        old, new, ra = it["old_text"], it["new_text"], it["replace_all"]
+        if not old:
+            return f"ERROR: правка {i}/{len(items)}: old_text не может быть пустой"
+        n = content.count(old)
+        if n == 0:
+            return (f"ERROR: правка {i}/{len(items)}: old_text не найдена в файле "
+                    f"(проверь точное совпадение, включая пробелы и отступы)")
+        if n > 1 and not ra:
+            return (f"ERROR: правка {i}/{len(items)}: old_text встречается {n} раз — "
+                    f"добавь контекст (соседние строки), чтобы сделать её уникальной, "
+                    f"или replace_all=True")
+        content = content.replace(old, new, -1 if ra else 1)
+        total += n if ra else 1
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(content)
+    except Exception as e:
+        return f"ERROR: {e}"
+    return f"применено {len(items)} правок ({total} замен) в {path}"
+
+
+_SEARCH_SKIP = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build"}
+
+
+def search(pattern: str, path: str = ".", glob: str = "*",
+           max_results: int = 100) -> str:
+    """Поиск по файлам по regex (grep). path — файл или каталог (рекурсивно,
+    пропуск .git/node_modules/__pycache__ и т.п.); glob — фильтр имён файлов
+    ('*.py'); max_results — лимит числа совпадений (до 500). Формат: путь:строка: текст."""
+    try:
+        rx = re.compile(pattern)
+    except re.error as e:
+        return f"ERROR: некорректный regex: {e}"
+    if not os.path.exists(path):
+        return f"ERROR: нет пути {path}"
+    cap = min(500, max(1, int(max_results or 100)))
+    results = []
+
+    def _files():
+        if os.path.isfile(path):
+            yield path
+        else:
+            for dirpath, dirnames, filenames in os.walk(path):
+                dirnames[:] = [d for d in dirnames if d not in _SEARCH_SKIP]
+                for fn in filenames:
+                    if fnmatch.fnmatch(fn, glob or "*"):
+                        yield os.path.join(dirpath, fn)
+
+    for fp in _files():
+        try:
+            with open(fp, encoding="utf-8", errors="replace") as f:
+                for i, line in enumerate(f, 1):
+                    if "\0" in line:
+                        break  # бинарный
+                    if rx.search(line):
+                        results.append(f"{fp}:{i}: {line.rstrip()[:200]}")
+                        if len(results) >= cap:
+                            return "\n".join(results) + f"\n[лимит {cap} результатов достигнут]"
+        except Exception:
+            continue
+    return "\n".join(results) if results else "(совпадений нет)"
 
 
 def load_skill(name: str) -> str:
@@ -199,7 +305,7 @@ def load_skill(name: str) -> str:
 
 
 TOOL_FNS = {"bash": bash, "read_file": read_file, "write_file": write_file,
-            "load_skill": load_skill}
+            "edit_file": edit_file, "search": search, "load_skill": load_skill}
 
 
 def _tool(name: str, desc: str, props: dict, required: list) -> dict:
@@ -211,11 +317,40 @@ def _tool(name: str, desc: str, props: dict, required: list) -> dict:
 TOOLS = [
     _tool("bash", "Run a shell command and return its stdout/stderr.",
           {"command": {"type": "string"}}, ["command"]),
-    _tool("read_file", "Read a text file, return its contents.",
-          {"path": {"type": "string"}}, ["path"]),
-    _tool("write_file", "Create or overwrite a text file.",
+    _tool("read_file", "Read a text file (up to 2000 lines at a time; "
+          "a note on truncation tells the offset to continue from).",
+          {"path": {"type": "string"},
+           "offset": {"type": "integer", "description": "start line, 1-based (default 1)"},
+           "limit": {"type": "integer", "description": "max lines to read"}},
+          ["path"]),
+    _tool("write_file", "Create a new file or fully rewrite an existing one. "
+          "For small changes use edit_file instead.",
           {"path": {"type": "string"}, "content": {"type": "string"}},
           ["path", "content"]),
+    _tool("edit_file", "Surgically edit a file (refactoring): replace the exact text "
+          "old_text with new_text. old_text must occur exactly once (add surrounding "
+          "context to make it unique, or set replace_all). Several edits in one call: "
+          "edits=[{old_text, new_text}] applied in order; the file is written only if "
+          "all edits are found.",
+          {"path": {"type": "string"},
+           "old_text": {"type": "string"},
+           "new_text": {"type": "string"},
+           "replace_all": {"type": "boolean", "description": "replace all occurrences"},
+           "edits": {"type": "array",
+                     "description": "list of {old_text, new_text} applied in order",
+                     "items": {"type": "object",
+                                "properties": {"old_text": {"type": "string"},
+                                               "new_text": {"type": "string"},
+                                               "replace_all": {"type": "boolean"}},
+                                "required": ["old_text", "new_text"]}}},
+          ["path"]),
+    _tool("search", "Regex search inside files (grep). A directory is searched "
+          "recursively (skips .git/node_modules/__pycache__ etc.); glob filters file names.",
+          {"pattern": {"type": "string"},
+           "path": {"type": "string", "description": "file or directory, default ."},
+           "glob": {"type": "string", "description": "file-name filter, default *"},
+           "max_results": {"type": "integer", "description": "cap on matches, default 100"}},
+          ["pattern"]),
     _tool("load_skill", "Load the full instruction manual of a skill by name "
           "(skill list with descriptions is in the system prompt).",
           {"name": {"type": "string"}}, ["name"]),
