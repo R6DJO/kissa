@@ -79,6 +79,7 @@ if readline:
     atexit.register(_save_history)
 
 _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+CWD = os.getcwd()
 
 
 def _load_cfg():
@@ -138,26 +139,50 @@ def build_skills() -> dict:
             if os.path.isfile(md):
                 info = _parse_skill_md(md)
                 skills[info.get("name") or entry] = {
-                    "description": info.get("description") or "(без описания)",
-                    "path": md}
+                    "description": info.get("description") or "(no description)",
+                    "path": md,
+                    "dir": os.path.dirname(md)}
     return skills
 
 
 SKILLS = build_skills()
 
 
-SYSTEM = {"role": "system", "content":
-         "Ты — минималистичный агент. Выполняй задачу через инструменты. "
-         "Отвечай на языке пользователя, в конце — краткий ответ. "
-         "Малые изменения/рефакторинг — edit_file; новый файл или полная "
-         "перезапись — write_file; поиск кода/строк — search. "
-         "bash — для всего остального (команды, ls/mv, git и т.п.)."}
+SYSTEM = {"role": "system", "content": f"""You are a minimalist coding agent.
+Complete the task through your tools, then give a short final answer in the user's language.
+
+<tools>
+- bash: run shell commands (ls/mv, git, ...); the catch-all
+- read_file: inspect text files (offset/limit); inspect files with read_file, not cat/sed via bash
+- write_file: new file or full rewrite
+- edit_file: small changes / refactoring (exact text replacement)
+- search: regex search (grep) over code and text
+- load_skill: load a skill's instruction manual
+MCP servers may add more tools, named <server>_<tool>.
+</tools>
+
+<rules>
+- Batch independent tool calls in one response; chain dependent ones.
+- Step budget: {MAX_STEPS} model replies (each may carry several tool calls).
+- A tool result starting with "ERROR:" means that call failed — do not repeat it
+  unchanged: fix the arguments or use a different tool.
+- After changing files, verify the result when it matters (read_file/search/bash).
+- Show file paths clearly in your final answer.
+</rules>
+
+<cwd>
+{CWD}
+</cwd>"""}
 
 if SKILLS:
     SYSTEM["content"] += (
-        "\n\nДоступные скилы (проверь, есть ли подходящий, перед нестандартной задачей,"
-        " и загрузи его load_skill):\n" +
-        "\n".join(f"- {n}: {s['description']}" for n, s in SKILLS.items()))
+        "\n<skills>\n"
+        "Check this list before a non-standard task and load the matching skill "
+        "with load_skill. Relative paths inside a skill resolve against the skill "
+        "directory shown next to its name.\n"
+        + "\n".join(f"- {n} (dir: {s['dir']}): {s['description']}"
+                    for n, s in SKILLS.items())
+        + "\n</skills>")
 
 
 # ---------- инструменты ----------
@@ -292,16 +317,17 @@ def search(pattern: str, path: str = ".", glob: str = "*",
 
 
 def load_skill(name: str) -> str:
-    """Загрузить полную инструкцию скилла по имени (список скилов — в системном промпте)."""
+    """Загрузить полную инструкцию скилла по имени (список скилов — в системном промпте);"""
     s = SKILLS.get(name)
     if not s:
-        avail = ", ".join(SKILLS) or "(нет скилов)"
-        return f"ERROR: скилл '{name}' не найден. Доступны: {avail}"
+        avail = ", ".join(SKILLS) or "(no skills)"
+        return f"ERROR: skill '{name}' not found. Available: {avail}"
     try:
         with open(s["path"], encoding="utf-8") as f:
-            return f.read()
+            text = f.read()
     except Exception as e:
         return f"ERROR: {e}"
+    return f"[skill dir: {s['dir']}]\n{text}"
 
 
 TOOL_FNS = {"bash": bash, "read_file": read_file, "write_file": write_file,
