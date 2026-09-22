@@ -567,6 +567,46 @@ mcp_bootstrap()
 
 
 # ---------- LLM-стрим (SSE) ----------
+def iter_delta_chunks(resp):
+    """SSE-поток → генератор delta-словарей чанков. Игнорирует пустые строки,
+    [DONE], SSE-комментарии/keep-alive и чанки без choices. Сбой JSON-строки —
+    исключение (ловится вызывающим — ретраем)."""
+    for raw in resp:
+        line = raw.decode("utf-8", "replace").strip()
+        if not line.startswith("data:"):
+            continue
+        data = line.removeprefix("data:").strip()
+        if not data or data == "[DONE]":
+            continue
+        choices = json.loads(data).get("choices") or []
+        if not choices:
+            continue
+        yield choices[0].get("delta") or {}
+
+
+def accumulate_tool_call(calls: dict, tc: dict) -> None:
+    """Склеить фрагмент tool_calls из чанка в calls (по index): в стриминге
+    name/arguments приходят разбитыми по чанкам."""
+    acc = calls.setdefault(tc.get("index", 0),
+                           {"id": "", "name": "", "args": ""})
+    acc["id"] = tc.get("id") or acc["id"]
+    fn = tc.get("function") or {}
+    acc["name"] += fn.get("name") or ""
+    acc["args"] += fn.get("arguments") or ""
+
+
+def finish_message(parts: list, calls: dict) -> dict:
+    """Собрать итоговый message: склейка content, tool_calls по index
+    (id, которого не было в стриме, генерируется call_<i>)."""
+    msg = {"role": "assistant", "content": "".join(parts)}
+    tcs = [{"id": c["id"] or f"call_{i}", "type": "function",
+            "function": {"name": c["name"], "arguments": c["args"]}}
+           for i, c in sorted(calls.items())]
+    if tcs:
+        msg["tool_calls"] = tcs
+    return msg
+
+
 def llm(messages):
     """Постримеровать ответ. Текст печатается live; возвращается полный
     message dict (thinking в контекст не возвращается). Сбои сети/сервера:
@@ -583,14 +623,7 @@ def llm(messages):
         parts, calls, in_think = [], {}, False
         try:
             with urllib.request.urlopen(req, timeout=600) as resp:
-                for raw in resp:
-                    line = raw.decode("utf-8", "replace").removeprefix("data:").strip()
-                    if not line or line == "[DONE]":
-                        continue
-                    choices = json.loads(line).get("choices") or []
-                    if not choices:
-                        continue
-                    delta = choices[0].get("delta") or {}
+                for delta in iter_delta_chunks(resp):
                     if chunk := delta.get("reasoning_content"):
                         if CFG["show_thinking"]:
                             if not in_think:
@@ -604,22 +637,11 @@ def llm(messages):
                         parts.append(chunk)
                         print(chunk, end="", flush=True)
                     for tc in delta.get("tool_calls") or []:
-                        acc = calls.setdefault(tc.get("index", 0),
-                                               {"id": "", "name": "", "args": ""})
-                        acc["id"] = tc.get("id") or acc["id"]
-                        fn = tc.get("function") or {}
-                        acc["name"] += fn.get("name") or ""
-                        acc["args"] += fn.get("arguments") or ""
+                        accumulate_tool_call(calls, tc)
             if in_think:
                 print(RESET, end="", flush=True)
             print()
-            msg = {"role": "assistant", "content": "".join(parts)}
-            tcs = [{"id": c["id"] or f"call_{i}", "type": "function",
-                    "function": {"name": c["name"], "arguments": c["args"]}}
-                   for i, c in sorted(calls.items())]
-            if tcs:
-                msg["tool_calls"] = tcs
-            return msg
+            return finish_message(parts, calls)
         except Exception as e:
             last_err = e
             if attempt < 3:
