@@ -63,7 +63,7 @@ description: Отчёт по git-репозиторию — changelog, стат�
 
 Стандартный MCP-сервер (stdio, NDJSON) подключается через `mcp_servers`, см. пример в README-шаблоне
 конфига. Для теста — примерный сервер: `examples/mcp-server-test.py` (инструменты `echo`, `add`).
-`tools/mcp-client.mjs` / `tools/mcp-call.mjs` — Node-клиенты для отладки MCP-серверов (нужен только node).
+`tools/mcp-client.mjs` — Node-клиент для отладки MCP-серверов (нужен только node; команда сервера — аргументы).
 
 ## Тесты
 
