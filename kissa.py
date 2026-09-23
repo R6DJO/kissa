@@ -2,8 +2,8 @@
 """Минималистичный ИИ-агент: tool-calling loop + стриминг.
 Ноль зависимостей (только stdlib). Любой OpenAI-совместимый API.
 
-Конфиг: <репо>/mini_agent.json (рядом со скриптом; AGENT_CONFIG — другой путь;
-        если нет — ~/.mini_agent.json)
+Конфиг: <репо>/kissa.json (рядом со скриптом; AGENT_CONFIG — другой путь;
+        если нет — ~/.kissa.json)
 Env (имеют приоритет над конфигом):
   AGENT_BASE_URL       (по умолчанию https://api.openai.com/v1)
   AGENT_API_KEY
@@ -24,9 +24,9 @@ MCP (без зависимостей, JSON-RPC 2.0). Ключ конфига mcp
 Инструменты регистрируются как <имя>_<tool>, например fs_read, test_add.
 
 Запуск:
-  python mini_agent.py "задача"          # one-shot
-  python mini_agent.py                   # режим чата (память сохраняется)
-  python mini_agent.py "задача" --no-thinking
+  python kissa.py "задача"          # one-shot
+  python kissa.py                   # режим чата (память сохраняется)
+  python kissa.py "задача" --no-thinking
 """
 import atexit
 import fnmatch
@@ -49,7 +49,7 @@ except ImportError:
 
 if readline:
     _HIST_FILE = os.path.expanduser(
-        os.environ.get("AGENT_HISTORY") or "~/.mini_agent_history")
+        os.environ.get("AGENT_HISTORY") or "~/.kissa_history")
     try:
         readline.read_history_file(_HIST_FILE)
     except Exception:
@@ -83,10 +83,10 @@ CWD = os.getcwd()
 
 
 def _load_cfg():
-    """AGENT_CONFIG → <репо>/mini_agent.json → ~/.mini_agent.json."""
+    """AGENT_CONFIG → <репо>/kissa.json → ~/.kissa.json."""
     cands = ([os.environ["AGENT_CONFIG"]] if "AGENT_CONFIG" in os.environ
-             else [os.path.join(_SCRIPT_DIR, "mini_agent.json"),
-                   os.path.expanduser("~/.mini_agent.json")])
+             else [os.path.join(_SCRIPT_DIR, "kissa.json"),
+                   os.path.expanduser("~/.kissa.json")])
     for path in cands:
         try:
             with open(path) as f:
@@ -98,7 +98,7 @@ def _load_cfg():
 
 _F = _load_cfg()
 CFG_DIR = os.path.dirname(os.path.abspath(
-    os.environ.get("AGENT_CONFIG", os.path.join(_SCRIPT_DIR, "mini_agent.json"))))
+    os.environ.get("AGENT_CONFIG", os.path.join(_SCRIPT_DIR, "kissa.json"))))
 BASE_URL = os.environ.get("AGENT_BASE_URL", _F.get("base_url", "https://api.openai.com/v1")).rstrip("/")
 API_KEY = os.environ.get("AGENT_API_KEY", _F.get("api_key", ""))
 MODEL = os.environ.get("AGENT_MODEL", _F.get("model", "gpt-4o-mini"))
@@ -466,7 +466,7 @@ class McpStdio:
                 # запрос сервера к клиенту — не поддерживаем; уведомления — игнор
                 if msg.get("id") is not None:
                     self._write({"jsonrpc": "2.0", "id": msg["id"],
-                                 "error": {"code": -32601, "message": "unsupported in mini-agent"}})
+                                 "error": {"code": -32601, "message": "unsupported in kissa"}})
                 continue
             if msg.get("id") != rid:
                 continue
@@ -491,7 +491,7 @@ class McpStdio:
         self.request("initialize", {
             "protocolVersion": "2024-11-05",
             "capabilities": {},
-            "clientInfo": {"name": "mini-agent", "version": "1.0"}})
+            "clientInfo": {"name": "kissa", "version": "1.0"}})
         self.notify("notifications/initialized")
         self.tools = (self.request("tools/list", {}) or {}).get("tools", [])
 
@@ -557,7 +557,7 @@ class McpHttp:
         self.request("initialize", {
             "protocolVersion": "2024-11-05",
             "capabilities": {},
-            "clientInfo": {"name": "mini-agent", "version": "1.0"}})
+            "clientInfo": {"name": "kissa", "version": "1.0"}})
         self.notify("notifications/initialized")
         self.tools = (self.request("tools/list", {}) or {}).get("tools", [])
 

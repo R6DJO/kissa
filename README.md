@@ -1,4 +1,4 @@
-# mini-agent
+# kissa
 
 Минималистичный ИИ-агент: tool-calling loop + стриминг. **Ноль зависимостей** (только Python stdlib). Работает с любым OpenAI-совместимым API.
 
@@ -11,13 +11,13 @@
 ## Быстрый старт
 
 ```bash
-cp mini_agent.json.example mini_agent.json   # и впишите base_url/api_key/model
-python3 mini_agent.py "задача"               # one-shot
-python3 mini_agent.py                        # чат (память в рамках сессии)
-python3 mini_agent.py "задача" --no-thinking # без стрима «мыслей»
+cp kissa.json.example kissa.json   # и впишите base_url/api_key/model
+python3 kissa.py "задача"               # one-shot
+python3 kissa.py                        # чат (память в рамках сессии)
+python3 kissa.py "задача" --no-thinking # без стрима «мыслей»
 ```
 
-## Конфиг (`mini_agent.json` рядом со скриптом)
+## Конфиг (`kissa.json` рядом со скриптом)
 
 ```json
 {
@@ -32,7 +32,7 @@ python3 mini_agent.py "задача" --no-thinking # без стрима «мы�
 }
 ```
 
-Приоритет: env-переменные > файл. Если рядом со скриптом конфига нет — читается `~/.mini_agent.json`.
+Приоритет: env-переменные > файл. Если рядом со скриптом конфига нет — читается `~/.kissa.json`.
 `AGENT_CONFIG=/путь` — альтернативный файл. Относительные `command`/`args`/`cwd` в `mcp_servers`
 разрешаются от каталога файла конфига.
 
@@ -70,6 +70,6 @@ description: Отчёт по git-репозиторию — changelog, стат�
 
 ```bash
 bash tests/make-skill-repo.sh          # временный git-репо с 4 коммитами (в ./agent-test-repo)
-python3 mini_agent.py "Составь отчёт по git-репозиторию $(pwd)/agent-test-repo"
-python3 -c "import mini_agent; print(mini_agent.TOOL_FNS['test_add'](a=2, b=40))"   # MCP без LLM
+python3 kissa.py "Составь отчёт по git-репозиторию $(pwd)/agent-test-repo"
+python3 -c "import kissa; print(kissa.TOOL_FNS['test_add'](a=2, b=40))"   # MCP без LLM
 ```

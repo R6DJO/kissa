@@ -50,7 +50,7 @@ try {
   const init = await request('initialize', {
     protocolVersion: '2024-11-05',
     capabilities: {},
-    clientInfo: { name: 'minimal-agent', version: '1.0.0' },
+    clientInfo: { name: 'kissa', version: '1.0.0' },
   });
   console.log('SERVER NAME :', init.serverInfo && init.serverInfo.name);
   console.log('PROTOCOL    :', init.protocolVersion);

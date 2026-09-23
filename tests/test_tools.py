@@ -5,7 +5,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import mini_agent as ma
+import kissa as ma
 
 
 def test_read(tmp: str) -> None:
