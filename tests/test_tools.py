@@ -8,7 +8,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import kissa as ma
 
 
-def test_read(tmp: str) -> None:
+def test_read(tmp_path) -> None:
+    tmp = str(tmp_path)
     p = os.path.join(tmp, "big.txt")
     with open(p, "w") as f:
         for i in range(1, 5001):
@@ -21,7 +22,8 @@ def test_read(tmp: str) -> None:
     assert ma.read_file(os.path.join(tmp, "nope.txt")).startswith("ERROR")
 
 
-def test_edit(tmp: str) -> None:
+def test_edit(tmp_path) -> None:
+    tmp = str(tmp_path)
     p = os.path.join(tmp, "a.py")
     with open(p, "w") as f:
         f.write("def foo():\n    return 1\n\ndef bar():\n    return 2\n")
@@ -54,7 +56,8 @@ def test_edit(tmp: str) -> None:
     assert ma.edit_file(p2, "", "z").startswith("ERROR")
 
 
-def test_search(tmp: str) -> None:
+def test_search(tmp_path) -> None:
+    tmp = str(tmp_path)
     os.makedirs(os.path.join(tmp, "pkg"))
     for name, text in (("a.py", "def foo():\n    x = 1\n"),
                        ("b.txt", "foo here\n"),
@@ -70,7 +73,8 @@ def test_search(tmp: str) -> None:
     assert ma.search("foo", os.path.join(tmp, "nope")).startswith("ERROR")
 
 
-def test_write(tmp: str) -> None:
+def test_write(tmp_path) -> None:
+    tmp = str(tmp_path)
     p = os.path.join(tmp, "w.txt")
     assert "записал" in ma.write_file(p, "hello")
     assert open(p).read() == "hello"

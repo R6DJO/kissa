@@ -678,6 +678,27 @@ def llm(messages):
 
 
 # ---------- агентский цикл ----------
+def _execute_call(c: dict) -> str:
+    """Выполнить один tool_call из ответа модели. Битые аргументы (не-JSON,
+    не-объект, лишние/чужие поля) не роняют цикл, а становятся ERROR: —
+    модель увидит ошибку и исправит вызов."""
+    name = c["function"]["name"]
+    fn = TOOL_FNS.get(name)
+    if not fn:
+        return f"ERROR: неизвестный инструмент {name}"
+    try:
+        args = json.loads(c["function"].get("arguments") or "{}")
+        if not isinstance(args, dict):
+            raise ValueError("arguments должен быть JSON-объектом")
+        return str(fn(**args))
+    except json.JSONDecodeError as e:
+        return f"ERROR: аргументы {name} — не разборный JSON: {e}"
+    except TypeError as e:
+        return f"ERROR: аргументы {name} не подходят: {e}"
+    except Exception as e:
+        return f"ERROR: {e}"
+
+
 def run(task: str, history: list) -> None:
     history.append({"role": "user", "content": task})
     for step in range(1, MAX_STEPS + 1):
@@ -687,14 +708,12 @@ def run(task: str, history: list) -> None:
             return
         history.append(msg)
         for c in calls:
-            name = c["function"]["name"]
-            fn = TOOL_FNS.get(name)
-            args = json.loads(c["function"].get("arguments") or "{}")
-            print(f"  шаг {step}: {name}({json.dumps(args, ensure_ascii=False)[:120]})")
-            result = fn(**args) if fn else f"ERROR: неизвестный инструмент {name}"
-            print(f"  -> {str(result)[:300]}")
+            result = _execute_call(c)
+            print(f"  шаг {step}: {c['function']['name']}"
+                  f"({(c['function'].get('arguments') or '')[:120]})")
+            print(f"  -> {result[:300]}")
             history.append({"role": "tool", "tool_call_id": c["id"],
-                             "content": str(result)})
+                             "content": result})
     print("(достигнут лимит шагов)")
 
 
