@@ -41,7 +41,11 @@ python3 kissa.py "задача" --no-thinking # без стрима «мысле
 | `AGENT_BASE_URL`, `AGENT_API_KEY`, `AGENT_MODEL` | адрес/ключ/модель |
 | `AGENT_MAX_STEPS` | лимит шагов tool-calling цикла |
 | `AGENT_THINKING=0` | не печатать reasoning-стрим |
+| `AGENT_REASONING_MODE` | `thinking` (`reasoning_content` в стриме, по умолч.) или `content` (`<think>…</think>` внутри content) |
 | `AGENT_SKILLS=/путь` | другой каталог скилов (по умолчанию `./skills`) |
+
+> Агент выполняет `bash`-команды из ответа модели **без подтверждения** —
+> запускайте его в доверенной среде (контейнер/VM) или с осторожностью.
 
 ## Скилы
 
@@ -69,6 +73,9 @@ description: Отчёт по git-репозиторию — changelog, стат�
 ## Тесты
 
 ```bash
+python3 -m pytest tests/ -q             # или по отдельности:
+python3 tests/test_tools.py             # файловые инструменты без LLM
+python3 tests/test_stream.py            # SSE-парсер и сборка tool_calls
 bash tests/make-skill-repo.sh          # временный git-репо с 4 коммитами (в ./agent-test-repo)
 python3 kissa.py "Составь отчёт по git-репозиторию $(pwd)/agent-test-repo"
 python3 -c "import kissa; print(kissa.TOOL_FNS['test_add'](a=2, b=40))"   # MCP без LLM

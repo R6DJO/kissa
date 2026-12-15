@@ -10,6 +10,8 @@ Env (имеют приоритет над конфигом):
   AGENT_MODEL          (по умолчанию gpt-4o-mini)
   AGENT_MAX_STEPS      (по умолчанию 20)
   AGENT_THINKING=0     — выключить вывод "мыслей" thinking-моделей
+  AGENT_REASONING_MODE — режим рассуждения: "thinking" (reasoning_content, по умолч.)
+                         или "content" (<think>...</think> в content)
   AGENT_CONFIG=/путь   — другой файл конфига
   AGENT_SKILLS=/путь   — каталог скилов (по умолчанию <репо>/skills;
                           скилл = папка <имя>/SKILL.md: frontmatter name/description
@@ -104,6 +106,7 @@ API_KEY = os.environ.get("AGENT_API_KEY", _F.get("api_key", ""))
 MODEL = os.environ.get("AGENT_MODEL", _F.get("model", "gpt-4o-mini"))
 MAX_STEPS = int(os.environ.get("AGENT_MAX_STEPS", _F.get("max_steps", "20")))
 CFG = {"show_thinking": os.environ.get("AGENT_THINKING", "1") == "1"}
+REASONING_MODE = os.environ.get("AGENT_REASONING_MODE", _F.get("reasoning_mode", "thinking"))
 GRAY, RESET = ("\033[90m", "\033[0m") if sys.stdout.isatty() else ("", "")
 
 
@@ -633,10 +636,61 @@ def finish_message(parts: list, calls: dict) -> dict:
     return msg
 
 
+class ThinkTagFilter:
+    """Разбирает content-чанки на два потока: обычный текст и рассуждение
+    внутри <think>...</think> (режим content). Хвост, который может быть
+    началом тега, удерживается до следующего чанка — тег, разорванный
+    границей чанков, не протечёт ни в один из потоков."""
+
+    TAGS = ("<think>", "</think>")
+
+    def __init__(self):
+        self.buf = ""
+        self.in_tag = False
+
+    def _hold_tail(self, tag: str) -> int:
+        """Длина самого длинного суффикса buf, являющегося префиксом tag."""
+        for k in range(min(len(tag) - 1, len(self.buf)), 0, -1):
+            if self.buf.endswith(tag[:k]):
+                return k
+        return 0
+
+    def feed(self, chunk: str) -> tuple:
+        """chunk → (обычный, рассуждение): текст вне тегов и внутри."""
+        self.buf += chunk
+        plain, reasoning = [], []
+        while self.buf:
+            tag = self.TAGS[1] if self.in_tag else self.TAGS[0]
+            i = self.buf.find(tag)
+            if i != -1:
+                (reasoning if self.in_tag else plain).append(self.buf[:i])
+                self.buf = self.buf[i + len(tag):]
+                self.in_tag = not self.in_tag
+                continue
+            sink = reasoning if self.in_tag else plain
+            keep = self._hold_tail(tag)
+            sink.append(self.buf[:len(self.buf) - keep])
+            self.buf = self.buf[len(self.buf) - keep:]
+            break
+        return "".join(plain), "".join(reasoning)
+
+    def flush(self) -> tuple:
+        """Конец потока: остаток буфера — это хвост, который тегом не оказался,
+        либо незакрытый <think> (всё до конца строки — рассуждение)."""
+        tail, self.buf = self.buf, ""
+        return ("", tail) if self.in_tag else (tail, "")
+
+
 def llm(messages):
     """Постримеровать ответ. Текст печатается live; возвращается полный
-    message dict (thinking в контекст не возвращается). Сбои сети/сервера:
-    3 попытки с паузой, дальше — мягкая остановка."""
+    message dict (рассуждение в контекст не возвращается — только в обоих
+    режимах печатается). Сбои сети/сервера: 3 попытки с паузой, дальше —
+    мягкая остановка.
+
+    REASONING_MODE:
+    - "thinking": reasoning_content из delta (поточный)
+    - "content":  рассуждение в content в формате <think>...</think>
+    """
     payload = {"model": MODEL, "messages": messages, "tools": TOOLS, "stream": True}
     req = urllib.request.Request(
         f"{BASE_URL}/chat/completions",
@@ -647,29 +701,58 @@ def llm(messages):
     last_err = None
     for attempt in range(1, 4):
         parts, calls, in_think = [], {}, False
+        think_filter = ThinkTagFilter()  # буфер — на каждую попытку заново
+        broken = False                   # уже что-то напечатано в этой попытке
+
+        def emit(text: str, gray: bool = False) -> None:
+            """Напечатать фрагмент, управляя серым цветом рассуждения."""
+            nonlocal in_think, broken
+            if not text:
+                return
+            if gray:
+                if not in_think:
+                    print(GRAY, end="", flush=True)
+                    in_think = True
+            elif in_think:
+                print(RESET, end="", flush=True)
+                in_think = False
+            print(text, end="", flush=True)
+            broken = True
+
         try:
             with urllib.request.urlopen(req, timeout=600) as resp:
                 for delta in iter_delta_chunks(resp):
-                    if chunk := delta.get("reasoning_content"):
-                        if CFG["show_thinking"]:
-                            if not in_think:
-                                print(GRAY + "⋯ ", end="", flush=True)
-                                in_think = True
-                            print(chunk, end="", flush=True)
-                    if chunk := delta.get("content"):
-                        if in_think:
-                            print(RESET, end="", flush=True)
-                            in_think = False
-                        parts.append(chunk)
-                        print(chunk, end="", flush=True)
+                    if REASONING_MODE == "thinking":
+                        if chunk := delta.get("reasoning_content"):
+                            if CFG["show_thinking"]:
+                                emit(chunk, gray=True)
+                        if chunk := delta.get("content"):
+                            parts.append(chunk)
+                            emit(chunk)
+                    elif REASONING_MODE == "content":
+                        if chunk := delta.get("content"):
+                            plain, reasoning = think_filter.feed(chunk)
+                            parts.append(plain)
+                            emit(plain)
+                            if CFG["show_thinking"]:
+                                emit(reasoning, gray=True)
                     for tc in delta.get("tool_calls") or []:
                         accumulate_tool_call(calls, tc)
+            # хвост content-режима: незакрытый <think> или остаток без тега
+            if REASONING_MODE == "content":
+                plain, reasoning = think_filter.flush()
+                parts.append(plain)
+                emit(plain)
+                if CFG["show_thinking"]:
+                    emit(reasoning, gray=True)
             if in_think:
                 print(RESET, end="", flush=True)
             print()
             return finish_message(parts, calls)
         except Exception as e:
             last_err = e
+            if broken:
+                print()  # ретрай начинаем с новой строки
             if attempt < 3:
                 print(f"  (сбой: {e} — повтор {attempt + 1}/3)", flush=True)
                 time.sleep(3)
